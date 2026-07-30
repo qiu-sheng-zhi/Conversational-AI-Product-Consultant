@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "intelligent-product-advisor"
+version = "1.0.0"
+description = "RAG and LangGraph based intelligent product consulting and recommendation system"
+requires-python = ">=3.11"
+dependencies = [
+  "setuptools>=69,<82",
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "pydantic>=2.8,<3",
+  "pydantic-settings>=2.4,<3",
+  "sqlalchemy[asyncio]>=2.0,<3",
+  "aiomysql>=0.2,<1",
+  "redis>=5.0,<6",
+  "langchain>=0.3,<1",
+  "langchain-core>=0.3,<1",
+  "langchain-community>=0.3,<1",
+  "langchain-text-splitters>=0.3,<1",
+  "langgraph>=0.2,<1",
+  "pymilvus>=2.4.10,<2.5",
+  "dashscope>=1.20,<2",
+  "pypdf>=5,<6",
+  "rank-bm25>=0.2,<1",
+  "jieba>=0.42,<1",
+  "python-multipart>=0.0.9,<1",
+  "httpx>=0.27,<1",
+  "tenacity>=9,<10",
+  "orjson>=3.10,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9", "pytest-asyncio>=0.24,<1", "ruff>=0.8,<1"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

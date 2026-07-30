@@ -1,0 +1,254 @@
+services:
+  api:
+    volumes:
+      - ./frontend:/app/frontend
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 默认官方名；Desktop 镜像加速会接管。需要强制 DaoCloud 时取消下一行注释：
+        # BASE_IMAGE: docker.m.daocloud.io/library/python:3.11-slim
+        BASE_IMAGE: ${DOCKER_BASE_IMAGE:-python:3.11-slim}
+    container_name: product-advisor-api
+    environment:
+      APP_ENV: development
+      LLM_PROVIDER: ${LLM_PROVIDER:-local}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-qwen-plus}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v3}
+      RERANK_MODEL: ${RERANK_MODEL:-qwen3-rerank}
+      VECTOR_BACKEND: ${VECTOR_BACKEND:-milvus}
+      MILVUS_URI: http://milvus:19530
+      MYSQL_DSN: mysql+aiomysql://product_ai:product_ai@mysql:3306/product_ai?charset=utf8mb4
+      REDIS_CLUSTER_NODES: '["redis-1:6379","redis-2:6379","redis-3:6379"]'
+    ports:
+      - "8000:8000"
+    networks:
+      - default
+      - redis-cluster
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis-cluster-init:
+        condition: service_completed_successfully
+      milvus:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8.4
+    container_name: product-advisor-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: product_ai
+      MYSQL_USER: product_ai
+      MYSQL_PASSWORD: product_ai
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+08:00
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./deploy/mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -proot --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  redis-1:
+    image: redis:7.4-alpine
+    command:
+      [
+        "redis-server",
+        "/usr/local/etc/redis/redis.conf",
+        "--cluster-announce-ip",
+        "172.30.0.11",
+      ]
+    volumes:
+      - ./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-1-data:/data
+    ports: ["7001:6379"]
+    networks:
+      redis-cluster:
+        ipv4_address: 172.30.0.11
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis-2:
+    image: redis:7.4-alpine
+    command:
+      [
+        "redis-server",
+        "/usr/local/etc/redis/redis.conf",
+        "--cluster-announce-ip",
+        "172.30.0.12",
+      ]
+    volumes:
+      - ./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-2-data:/data
+    ports: ["7002:6379"]
+    networks:
+      redis-cluster:
+        ipv4_address: 172.30.0.12
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis-3:
+    image: redis:7.4-alpine
+    command:
+      [
+        "redis-server",
+        "/usr/local/etc/redis/redis.conf",
+        "--cluster-announce-ip",
+        "172.30.0.13",
+      ]
+    volumes:
+      - ./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-3-data:/data
+    ports: ["7003:6379"]
+    networks:
+      redis-cluster:
+        ipv4_address: 172.30.0.13
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis-cluster-init:
+    image: redis:7.4-alpine
+    depends_on:
+      redis-1: {condition: service_healthy}
+      redis-2: {condition: service_healthy}
+      redis-3: {condition: service_healthy}
+    entrypoint: ["sh", "-c"]
+    networks:
+      - redis-cluster
+    command: |
+      attempts=0
+      ready_checks=0
+      while [ "$$attempts" -lt 30 ]; do
+        cluster_check="$$(redis-cli --cluster check redis-1:6379 2>&1 || true)"
+        printf '%s\n' "$$cluster_check" >/tmp/cluster-check
+        if printf '%s\n' "$$cluster_check" | grep -q '^\[OK\] All nodes agree' && \
+          printf '%s\n' "$$cluster_check" | grep -q '^\[OK\] All 16384 slots covered' && \
+          ! printf '%s\n' "$$cluster_check" | grep -q '^\[ERR\]'; then
+          ready_checks=$$((ready_checks + 1))
+          if [ "$$ready_checks" -ge 3 ]; then
+            echo "Redis Cluster is ready"
+            exit 0
+          fi
+          echo "Redis Cluster check passed ($$ready_checks/3)"
+        else
+          ready_checks=0
+        fi
+
+        node_count="$$(redis-cli -h redis-1 cluster nodes 2>/dev/null | wc -l | tr -d ' ')"
+        if [ -n "$$node_count" ] && [ "$$node_count" -le 1 ]; then
+          echo "No existing cluster found; creating Redis Cluster"
+          if redis-cli --cluster create \
+            redis-1:6379 redis-2:6379 redis-3:6379 \
+            --cluster-replicas 0 --cluster-yes; then
+            echo "Redis Cluster created; verifying slot coverage"
+          fi
+        else
+          echo "Existing Redis Cluster is recovering ($${node_count:-0} known nodes)"
+          redis_1_ip="$$(getent hosts redis-1 | awk 'NR == 1 {print $$1}')"
+          redis_2_ip="$$(getent hosts redis-2 | awk 'NR == 1 {print $$1}')"
+          redis_3_ip="$$(getent hosts redis-3 | awk 'NR == 1 {print $$1}')"
+          redis-cli -h redis-1 cluster meet "$$redis_2_ip" 6379 >/dev/null 2>&1 || true
+          redis-cli -h redis-1 cluster meet "$$redis_3_ip" 6379 >/dev/null 2>&1 || true
+          redis-cli -h redis-2 cluster meet "$$redis_1_ip" 6379 >/dev/null 2>&1 || true
+          redis-cli -h redis-2 cluster meet "$$redis_3_ip" 6379 >/dev/null 2>&1 || true
+          redis-cli -h redis-3 cluster meet "$$redis_1_ip" 6379 >/dev/null 2>&1 || true
+          redis-cli -h redis-3 cluster meet "$$redis_2_ip" 6379 >/dev/null 2>&1 || true
+        fi
+
+        attempts=$$((attempts + 1))
+        sleep 2
+      done
+
+      echo "Redis Cluster did not become ready within 60 seconds" >&2
+      cat /tmp/cluster-check >&2 || true
+      exit 1
+    restart: "no"
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.16
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command: etcd -advertise-client-urls=http://etcd:2379 -listen-client-urls=http://0.0.0.0:2379 --data-dir=/etcd
+    volumes:
+      - etcd-data:/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  minio:
+    image: minio/minio:RELEASE.2024-12-18T13-15-44Z
+    environment:
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    command: minio server /minio_data --console-address :9001
+    volumes:
+      - minio-data:/minio_data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  milvus:
+    image: milvusdb/milvus:v2.4.20
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+    volumes:
+      - milvus-data:/var/lib/milvus
+    ports:
+      - "19530:19530"
+      - "9091:9091"
+    depends_on:
+      etcd: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+networks:
+  redis-cluster:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  mysql-data:
+  redis-1-data:
+  redis-2-data:
+  redis-3-data:
+  etcd-data:
+  minio-data:
+  milvus-data:

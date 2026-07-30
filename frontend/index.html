@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>智能产品咨询 · 测试台</title>
+  <link rel="stylesheet" href="/ui/static/css/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0f14'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%232ee6a6' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%235b9dff'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- Mobile top bar -->
+    <header class="mobile-bar">
+      <button type="button" class="icon-btn" id="btn-open-sidebar" aria-label="打开侧栏">☰</button>
+      <div class="mobile-title">
+        <span class="logo-dot"></span>
+        <span>产品咨询测试台</span>
+      </div>
+      <button type="button" class="icon-btn" id="btn-open-insight" aria-label="打开洞察">◎</button>
+    </header>
+
+    <!-- Left sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="brand-ring"></span>
+          <span class="brand-core"></span>
+        </div>
+        <div class="brand-text">
+          <h1>产品咨询测试台</h1>
+          <p>LangGraph · RAG · Agent</p>
+        </div>
+      </div>
+
+      <section class="panel">
+        <label class="field-label" for="user-id">User ID</label>
+        <input id="user-id" class="input mono" type="text" maxlength="64" value="demo-user" autocomplete="off" />
+      </section>
+
+      <section class="panel actions-row">
+        <button type="button" class="btn btn-primary" id="btn-new-session">＋ 新会话</button>
+        <button type="button" class="btn btn-ghost" id="btn-refresh-health" title="刷新健康状态">↻</button>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>系统健康</h2>
+          <span class="pill" id="health-status">—</span>
+        </div>
+        <ul class="health-list" id="health-list">
+          <li data-key="api"><span class="dot"></span>API</li>
+          <li data-key="mysql"><span class="dot"></span>MySQL</li>
+          <li data-key="redis"><span class="dot"></span>Redis</li>
+          <li data-key="vector"><span class="dot"></span>Vector</li>
+        </ul>
+      </section>
+
+      <section class="panel grow">
+        <div class="panel-head">
+          <h2>最近会话</h2>
+        </div>
+        <ul class="session-list" id="session-list"></ul>
+        <p class="hint" id="session-empty">尚无会话，发一条消息开始。</p>
+      </section>
+
+      <section class="panel tools">
+        <button type="button" class="btn btn-block" id="btn-open-products">产品目录</button>
+        <button type="button" class="btn btn-block" id="btn-open-upload">知识库上传</button>
+        <a class="btn btn-block btn-link" href="/docs" target="_blank" rel="noopener">Swagger API</a>
+      </section>
+    </aside>
+
+    <div class="backdrop" id="sidebar-backdrop" hidden></div>
+
+    <!-- Main chat -->
+    <main class="chat">
+      <header class="chat-header">
+        <div>
+          <h2>对话</h2>
+          <p class="sub" id="session-label">新会话 · 等待首条消息</p>
+        </div>
+        <div class="header-meta mono" id="header-meta"></div>
+      </header>
+
+      <div class="messages-wrap">
+        <div class="messages" id="messages" role="log" aria-live="polite"></div>
+        <button type="button" class="scroll-bottom" id="btn-scroll-bottom" aria-label="回到最新">↓ 回到最新</button>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="chips" id="example-chips"></div>
+        <form class="composer" id="composer">
+          <textarea
+            id="message-input"
+            rows="1"
+            maxlength="8000"
+            placeholder="询问产品规格、对比参数、场景推荐…"
+            autocomplete="off"
+          ></textarea>
+          <button type="submit" class="btn btn-send" id="btn-send" disabled>
+            <span>发送</span>
+            <kbd>↵</kbd>
+          </button>
+        </form>
+        <p class="composer-hint">Enter 发送 · Shift+Enter 换行 · 多轮对话自动带上 session_id</p>
+      </div>
+    </main>
+
+    <!-- Right insight -->
+    <aside class="insight" id="insight">
+      <div class="insight-head">
+        <h2>响应洞察</h2>
+        <button type="button" class="icon-btn desktop-hide" id="btn-close-insight" aria-label="关闭">✕</button>
+      </div>
+
+      <section class="panel">
+        <h3>意图</h3>
+        <div id="intent-view" class="empty-soft">发送消息后显示意图识别结果</div>
+      </section>
+
+      <section class="panel">
+        <h3>引用</h3>
+        <div id="citations-view" class="empty-soft">暂无引用</div>
+      </section>
+
+      <section class="panel grow">
+        <h3>推荐产品</h3>
+        <div id="products-view" class="empty-soft">暂无推荐</div>
+      </section>
+
+      <section class="panel mono-meta" id="trace-view">
+        <div><span>session</span><code id="meta-session">—</code></div>
+        <div><span>trace</span><code id="meta-trace">—</code></div>
+        <div><span>latency</span><code id="meta-latency">—</code></div>
+      </section>
+    </aside>
+
+    <div class="backdrop" id="insight-backdrop" hidden></div>
+  </div>
+
+  <!-- Products modal -->
+  <dialog class="modal" id="modal-products">
+    <form method="dialog" class="modal-card">
+      <header>
+        <h2>产品目录</h2>
+        <button type="submit" class="icon-btn" value="cancel" aria-label="关闭">✕</button>
+      </header>
+      <div class="modal-body">
+        <div class="search-row">
+          <input id="product-keyword" class="input" type="search" placeholder="关键词 / SKU / 品类" />
+          <button type="button" class="btn btn-primary" id="btn-search-products">搜索</button>
+        </div>
+        <div id="product-results" class="product-grid"></div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Upload modal -->
+  <dialog class="modal" id="modal-upload">
+    <form method="dialog" class="modal-card">
+      <header>
+        <h2>知识库上传</h2>
+        <button type="submit" class="icon-btn" value="cancel" aria-label="关闭">✕</button>
+      </header>
+      <div class="modal-body">
+        <div class="dropzone" id="dropzone">
+          <input type="file" id="file-input" accept=".pdf,.txt,.md,.markdown" hidden />
+          <p class="drop-title">拖拽文件到此处，或点击选择</p>
+          <p class="hint">支持 PDF / TXT / Markdown · 最大 30MB</p>
+        </div>
+        <div id="upload-result" class="upload-result" hidden></div>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
+
+  <script src="/ui/static/js/api.js"></script>
+  <script src="/ui/static/js/app.js"></script>
+</body>
+</html>
